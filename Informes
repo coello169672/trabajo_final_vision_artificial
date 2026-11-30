@@ -1,86 +1,281 @@
 ================================================================================
-ESQUELETO DEL INFORME: CLASIFICACIÓN DE PERROS Y GATOS (PARTE 1)
+INFORME: CLASIFICACIÓN DE PERROS Y GATOS (PARTE 1 - PIPELINE Y COLOR)
 ================================================================================
 
 1. OBJETIVO Y EXPLORACIÓN DEL DATASET
 --------------------------------------------------------------------------------
-- Problema: Clasificación binaria de imágenes (0 = gato, 1 = perro) utilizando 
-  descriptores visuales clásicos y un clasificador SVM.
+- Problema: Clasificación binaria de imágenes (0 = gato, 1 = perro) mediante
+  visión artificial clásica, descriptores visuales de color y un clasificador SVM.
 - Datos disponibles:
-  * Conjunto de entrenamiento (train): 2.000 imágenes (1.000 gatos, 1.000 perros).
-  * Conjunto de prueba (test): 2.000 imágenes (1.000 gatos, 1.000 perros), 
-    reservado exclusivamente para la evaluación final (evitar data leakage).
+  - Conjunto de entrenamiento (train): 2.000 imágenes balanceadas (1.000 gatos,
+    1.000 perros).
+  - Conjunto de prueba (test): 2.000 imágenes balanceadas (1.000 gatos,
+    1.000 perros), reservadas exclusivamente para la evaluación final con el
+    fin de evitar fuga de datos (data leakage).
 - Análisis exploratorio inicial:
-  * Las imágenes presentan tamaños muy heterogéneos (anchos entre 42 y 1050 px; 
-    altos entre 39 y 768 px).
-  * Requisito técnico: Cualquier descriptor debe devolver un vector 1D de 
-    longitud fija independiente de la resolución original.
+  - Las imágenes de entrenamiento presentan resoluciones muy heterogéneas:
+    anchos entre 42 y 1050 px; altos entre 39 y 768 px.
+  - Requisito técnico: Cualquier descriptor debe devolver un vector 1D de
+    longitud fija (dtype float32) independiente de la resolución original.
 
 2. ARQUITECTURA DEL PIPELINE Y PROTOCOLO DE EVALUACIÓN
 --------------------------------------------------------------------------------
 - Preprocesado base (redimensionar / preprocesar):
-  * Estandarización a tamaño fijo (128x128 px).
-  * Selección adaptativa de interpolación: cv2.INTER_AREA al reducir tamaño 
-    (evita aliasing) y cv2.INTER_LINEAR al ampliar.
-- Extracción eficiente (extraer_todas):
-  * Cálculo de matrices de características X y guardado en disco (.npy en caché) 
-    para acelerar las iteraciones experimentales.
+  - Estandarización de todas las imágenes a una resolución fija de 128x128 px.
+  - Selección adaptativa de interpolación: cv2.INTER_AREA al reducir tamaño
+    (filas * columnas > 128 * 128, evita aliasing) y cv2.INTER_LINEAR al
+    ampliar.
+- Extracción y caché (extraer_todas):
+  - Cálculo de la matriz de características X (2000 x D) y almacenamiento en
+    disco (cache/<nombre>.npy) para acelerar las iteraciones experimentales y
+    verificar que todos los vectores tengan exactamente la misma dimensión D.
 - Validación experimental (evaluar):
-  * Validación cruzada estratificada de 5 particiones (StratifiedKFold, 
-    n_splits=5, shuffle=True, random_state=0) sobre train.
-  * Normalización de características (StandardScaler) ajustada estrictamente 
-    dentro de cada partición de entrenamiento (evita fuga de datos hacia validación).
-  * Clasificador fijo: SVC(kernel="rbf", C=1, gamma="scale") para comparar 
-    descriptores en igualdad de condiciones.
+  - Validación cruzada estratificada de 5 particiones (StratifiedKFold,
+    n_splits=5, shuffle=True, random_state=0) aplicada únicamente sobre train.
+  - Normalización de características (StandardScaler) ajustada estrictamente
+    dentro de la partición de entrenamiento de cada pliegue (fit_transform en
+    entrenamiento, transform en validación) para evitar fuga de datos.
+  - Clasificador fijo: SVC(kernel="rbf", C=1, gamma="scale") sin ajuste de
+    hiperparámetros para comparar descriptores en igualdad de condiciones.
 
-3. DESARROLLO DE DESCRIPTORES DE COLOR (PARTE 1)
+3. DESARROLLO Y EVALUACIÓN DE DESCRIPTORES DE COLOR (PARTE 1)
 --------------------------------------------------------------------------------
 3.1. Histograma de color global (descriptor_color)
-- Diseño: Cálculo independiente del histograma para los 3 canales BGR con 
-  bins=8 intervalos por canal, concatenados en un único vector 1D.
-- Normalización: División por la suma total de píxeles (normalización L1) para 
-  trabajar con proporciones relativas y lograr invarianza al tamaño de la imagen.
-- Dimensionalidad resultante: 3 canales x 8 bins = 24 características (float32).
-- Limitación detectada: Pierde por completo la distribución espacial (no distingue 
-  si un color pertenece al fondo o al animal).
+- Diseño: Extracción independiente del histograma mediante cv2.calcHist para
+  los 3 canales BGR en el rango [0, 256), con bins=8 intervalos por defecto,
+  concatenados en un único vector 1D float32.
+- Normalización: División de cada histograma de canal entre su suma total de
+  píxeles (normalización L1) para trabajar con proporciones relativas e
+  invariantes al tamaño de la imagen.
+- Dimensionalidad resultante: 3 canales x bins (24 características con bins=8;
+  96 con bins=32; 384 con bins=128).
+- Limitación detectada: Pierde por completo la distribución espacial (no
+  distingue si un color pertenece al animal en primer plano o al fondo).
 
 3.2. Histograma de color por regiones (descriptor_color_regiones)
-- Diseño: División de la imagen redimensionada en una rejilla espacial de n x n 
-  bloques (n=2 -> 4 cuadrantes) mediante np.array_split, calculando el histograma 
-  normalizado en cada bloque y concatenando los resultados.
-- Dimensionalidad resultante: 4 bloques x 24 = 96 características.
-- Resultado de validación (5-fold CV): ~0.8050 ± 0.0812 de acierto medio.
+- Diseño: División de la imagen redimensionada (128x128) en una rejilla
+  espacial de n x n bloques mediante np.array_split sobre filas y columnas,
+  calculando descriptor_color (bins=8) en cada bloque y concatenando los
+  resultados.
+- Configuraciones evaluadas: Rejillas de 2x2 (4 bloques -> 96 dim), 3x3
+  (9 bloques -> 216 dim) y 4x4 (16 bloques -> 384 dim).
 
-4. CONCLUSIONES DE LOS EXPERIMENTOS (PARTE 1)
+3.3. Resultados medidos en validación cruzada (5-fold CV sobre train)
+(Nota: Con clases balanceadas al 50 %, el azar obtiene 0.5000)
+
+Extractor                  Dim   Caché (.npy)               Acierto medio ± std
 --------------------------------------------------------------------------------
-- Efecto de la redimensión:
-  * Apenas altera el histograma global gracias a la normalización por área 
-    (las proporciones de color se conservan). Su utilidad principal es reducir el 
-    tiempo de cómputo y permitir divisiones exactas en rejillas espaciales.
-- Influencia del número de bins:
-  * Pocos bins (2-4): Subajuste; agrupan tonos distintos y pierden poder 
-    discriminativo.
-  * Bins intermedios (8-32): Compromiso óptimo entre detalle cromático y 
-    capacidad de generalización.
-  * Muchos bins (128-256): Sobreajuste (overfitting) y alta sensibilidad al ruido 
-    o cambios leves de luz.
-- Aporte de la división en regiones:
-  * Mejora sustancialmente la precisión respecto al histograma global al 
-    incorporar estructura espacial (posición relativa del sujeto y el fondo).
-- Impacto de la ecualización y espacios de color:
-  * Ecualizar directamente canales BGR/RGB empeora el rendimiento al distorsionar 
-    los colores reales y amplificar el ruido de fondo.
-  * El uso de espacios perceptuales (HSV/Lab) o ecualizar únicamente el canal de 
-    luminosidad (V/L) mejora la robustez frente a variaciones de iluminación sin 
-    alterar el tono real del pelaje.
+Color Global (b=8)          24   color_bgr_b8_g128          0.5610 ± 0.0111
+Color Global (b=32)         96   color_bgr_b32_g128         0.5660 ± 0.0192
+Color Regiones 2x2 (b=8)    96   color_bgr_b8_n2_g128       0.5895 ± 0.0327
+Color Regiones 3x3 (b=8)   216   color_bgr_b8_n3_g128       0.6350 ± 0.0286
+Color Global (b=128)       384   color_bgr_b128_g128        0.5705 ± 0.0277
+Color Regiones 4x4 (b=8)   384   color_bgr_b8_n4_g128       0.6375 ± 0.0220
+
+4. ANÁLISIS Y CONCLUSIONES DE LOS EXPERIMENTOS (PARTE 1)
+--------------------------------------------------------------------------------
+- Saturación del histograma global de color:
+  - Aumentar la resolución cromática en el histograma global de bins=8 (24 dim)
+    a bins=32 (96 dim) y bins=128 (384 dim) apenas modifica el acierto medio
+    (0.5610 -> 0.5660 -> 0.5705), manteniéndose todas las variaciones dentro
+    de la desviación típica entre particiones (±0.0111 a ±0.0277). El color
+    global está saturado porque perros y gatos comparten paletas de pelaje y
+    fondos muy similares.
+- Aporte demostrado de la división espacial en regiones:
+  - Comparando descriptores con exactamente la misma dimensionalidad:
+    - A 96 dim: Color Regiones 2x2 (0.5895 ± 0.0327) supera a Color Global
+      b=32 (0.5660 ± 0.0192) en +2,35 puntos porcentuales.
+    - A 384 dim: Color Regiones 4x4 (0.6375 ± 0.0220) supera a Color Global
+      b=128 (0.5705 ± 0.0277) en +6,70 puntos porcentuales (más del doble de
+      la desviación estándar).
+  - Esto demuestra que la ganancia proviene de incorporar la disposición
+    espacial relativa (animal en el centro, fondo en los bordes) y no del mero
+    aumento de dimensiones.
+- Conclusiones de los experimentos del cuaderno (Sección 6):
+  - Efecto de la redimensión: Apenas altera el histograma global al estar
+    normalizado por área (las proporciones de color se conservan). Su utilidad
+    principal es reducir el tiempo de cómputo y permitir divisiones exactas en
+    rejillas espaciales.
+  - Influencia del número de bins:
+    - Pocos bins (2-4): Subajuste; mezclan tonos distintos y pierden detalle.
+    - Bins intermedios (8-32): Punto óptimo entre detalle cromático y
+      capacidad de generalización sin añadir ruido.
+    - Muchos bins (128-256): Fragmentan el espacio de color, aumentan la
+      sensibilidad al ruido y provocan sobreajuste.
+  - Impacto de la ecualización y espacios de color (planteamiento conceptual):
+    - Ecualizar directamente canales BGR/RGB empeora el rendimiento al deformar
+      los colores reales y amplificar el ruido.
+    - Trabajar en espacios perceptuales (HSV/Lab) o ecualizar únicamente el
+      canal de brillo/luminancia corrige variaciones de iluminación sin
+      alterar el tono real del pelaje.
 
 ================================================================================
-5. [PENDIENTE - PARTE 2: TEXTURA (LBP), COMBINACIÓN Y ANÁLISIS DE ERRORES]
+5. ALCANCE SIGUIENTE (PARTE 2 - EN EL SEGUNDO INFORME)
 ================================================================================
-- 5.1. Descriptor de textura LBP básico (hipótesis, implementación y resultado)
-- 5.2. Refinamiento de LBP (uniforme, radio/vecinos, división por regiones)
-- 5.3. Fusión de descriptores (Color + Textura) y validación
-- 5.4. Análisis de errores: ¿Qué imágenes fallan con todos los descriptores y 
-       qué tienen en común?
-- 5.5. Evaluación final sobre el conjunto de test
-===============================================================================
+- Con un techo de acierto de 0.6375 ± 0.0220 usando exclusivamente información
+  de color y posición, queda justificado pasar en el segundo informe a:
+  - 5.1. Descriptor de textura LBP (Local Binary Patterns) global y por regiones
+  - 5.2. Fusión de descriptores (Color + Textura) y validación en train
+  - 5.3. Análisis de errores comunes entre descriptores
+  - 5.4. Evaluación final única sobre el conjunto de test
+================================================================================
+
+
+================================================================================
+INFORME: CLASIFICACIÓN DE PERROS Y GATOS (PARTE 2 - TEXTURA CON LBP)
+================================================================================
+Estado: EN CURSO (apartados 1 a 4 medidos sobre train; apartado 5 [PENDIENTE],
+sin cifras inventadas).
+
+1. OBJETIVO Y PUNTO DE PARTIDA
+--------------------------------------------------------------------------------
+- Motivación:
+  - En la Parte 1 se comprobó que el histograma de color por sí solo alcanza un
+    techo de 0.6375 ± 0.0220, insuficiente para separar perros de gatos porque
+    ambas especies comparten paletas de pelaje y fondos muy similares.
+  - Para superar esa limitación se incorporan descriptores de textura local
+    mediante LBP (Local Binary Patterns), orientados a capturar patrones de
+    pelaje, contornos, bigotes y microestructuras locales.
+- Infraestructura reutilizada sin cambios (idéntica a la Parte 1):
+  - preprocesar: redimensionado a 128x128 px (cv2.INTER_AREA al reducir y
+    cv2.INTER_LINEAR al ampliar).
+  - extraer_todas: extracción de matriz X (2000 x D) en float32 con guardado en
+    caché (cache/<nombre>.npy), usando un identificador distinto por cada
+    configuración para evitar reutilizar vectores previos.
+  - evaluar: validación cruzada estratificada StratifiedKFold(n_splits=5,
+    shuffle=True, random_state=0) exclusivamente sobre train, con
+    StandardScaler ajustado solo en el entrenamiento de cada pliegue y
+    clasificador fijo SVC(kernel="rbf", C=1, gamma="scale").
+- Protocolo y criterio de lectura:
+  - Experimentación controlada paso a paso (hipótesis, implementación,
+    medición y análisis), sin barridos masivos de hiperparámetros.
+  - El conjunto de test (2.000 imágenes) permanece intacto y sin usar.
+  - Con clases balanceadas al 50 %, el azar obtiene 0.5000. Una variación de
+    acierto medio inferior a la desviación típica entre particiones (std) no se
+    considera una mejora concluyente.
+
+2. REFERENCIA Y CONTROL DE LA PARTE 1: DESCRIPTORES DE COLOR
+--------------------------------------------------------------------------------
+Extractor                  Dim   Caché (.npy)               Acierto medio ± std
+--------------------------------------------------------------------------------
+Color Global (b=8)          24   color_bgr_b8_g128          0.5610 ± 0.0111
+Color Global (b=32)         96   color_bgr_b32_g128         0.5660 ± 0.0192
+Color Regiones 2x2 (b=8)    96   color_bgr_b8_n2_g128       0.5895 ± 0.0327
+Color Regiones 3x3 (b=8)   216   color_bgr_b8_n3_g128       0.6350 ± 0.0286
+Color Global (b=128)       384   color_bgr_b128_g128        0.5705 ± 0.0277
+Color Regiones 4x4 (b=8)   384   color_bgr_b8_n4_g128       0.6375 ± 0.0220
+
+- Conclusión de referencia y experimento de control ejecutado:
+  - En el histograma global, aumentar la resolución cromática de 24 a 96 y 384
+    dimensiones (b=8 -> b=32 -> b=128) estanca el rendimiento en ~56-57 %.
+  - El control a igualdad de 384 dimensiones (Color Regiones 4x4 con 0.6375 vs
+    Color Global b=128 con 0.5705) confirma una mejora real de +6,70 puntos
+    porcentuales (más del doble de la desviación típica), demostrando que el
+    salto proviene de la distribución espacial (sujeto frente a fondo) y no
+    del simple aumento de dimensionalidad.
+
+3. DESCRIPTOR DE TEXTURA LBP (descriptor_lbp)
+--------------------------------------------------------------------------------
+3.1. Hipótesis
+- LBP compara cada píxel con sus vecinos locales en escala de grises,
+  codificando microtexturas (pelaje fino/grueso, bordes, bigotes) de forma
+  invariante a cambios monótonos de iluminación.
+- Se espera que la textura discrimine mejor que el color entre perros y gatos,
+  y que dividir la imagen en una rejilla espacial n x n aporte un salto
+  adicional al localizar dónde se encuentra cada patrón de textura.
+- Limitaciones previstas:
+  - La variante clásica (256 bins) genera muchos intervalos casi vacíos y es
+    sensible al ruido y a rotaciones.
+  - En modo global (n=1) se mezclan las texturas del animal y del fondo.
+  - Descarta por completo la información cromática.
+
+3.2. Implementación (skimage.feature.local_binary_pattern)
+- Entrada y preprocesado interno:
+  - Recibe la imagen BGR redimensionada a 128x128 px y la convierte a un único
+    canal en escala de grises mediante cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).
+- Parámetros de vecindad fijos en todos los experimentos:
+  - P = 8 vecinos en un círculo de radio R = 1 píxel.
+- Variantes de codificación implementadas (n_bins por bloque):
+  - metodo = 'default' -> 2^P = 256 bins (códigos binarios directos de 8 bits,
+    sin agrupar patrones).
+  - metodo = 'uniform' -> P + 2 = 10 bins (patrones uniformes invariantes a
+    rotación con <= 2 transiciones; implementada en la función como opción,
+    no evaluada en CV).
+  - metodo = 'nri_uniform' -> P * (P - 1) + 3 = 59 bins (patrones uniformes
+    no invariantes a rotación que conservan la orientación de bordes/pelaje,
+    agrupando todos los patrones ruidosos en un único bin final).
+- Partición espacial y normalización:
+  - El mapa 2D de códigos LBP (128x128) se divide en una rejilla de n x n
+    bloques mediante np.array_split sobre filas y columnas.
+  - En cada bloque se calcula el histograma con np.bincount(...,
+    minlength=n_bins) para garantizar longitud fija y se normaliza por su suma
+    total (normalización L1: hist / hist.sum()).
+  - Todos los bloques se concatenan en un único vector 1D float32 de dimensión
+    D = n * n * n_bins.
+
+3.3. Resultados medidos en validación cruzada (5-fold CV sobre train)
+
+Extractor                  Dim   Caché (.npy)               Acierto medio ± std
+--------------------------------------------------------------------------------
+LBP 256 global (default)   256   lbp_default_p8r1_g128      0.6700 ± 0.0149
+LBP 59 global (nri_unif)    59   lbp_nri59_p8r1_g128        0.6535 ± 0.0215
+LBP 59 regiones 4x4        944   lbp_nri59_p8r1_n4_g128     0.7600 ± 0.0146
+
+4. ANÁLISIS DE LOS RESULTADOS DE TEXTURA (LBP)
+--------------------------------------------------------------------------------
+- Superioridad de la textura frente al color:
+  - Incluso en versión global (sin información espacial), LBP 256 global
+    (0.6700 ± 0.0149) y LBP 59 global (0.6535 ± 0.0215) superan al mejor
+    descriptor de color con rejilla 4x4 (0.6375 ± 0.0220). Esto confirma que
+    la textura del pelaje y los contornos locales contienen mucha más señal
+    discriminativa que el color para distinguir ambas especies.
+- Comparación entre LBP global de 256 bins y 59 bins (nri_uniform):
+  - En global, pasar de 256 bins (0.6700 ± 0.0149) a 59 bins (0.6535 ± 0.0215)
+    supone una diferencia de -1,65 puntos, inferior a la desviación típica
+    (±0.0215), por lo que en configuración global no es concluyente.
+  - Sin embargo, reducir de 256 a 59 características por bloque (casi 4,3 veces
+    menos dimensiones) compacta la representación y evita una explosión
+    dimensional al dividir la imagen en regiones.
+- Impacto decisivo de la rejilla espacial en LBP (LBP 59 regiones 4x4):
+  - Al dividir el mapa LBP nri_uniform en 4x4 bloques (16 x 59 = 944 dim), el
+    acierto sube de 0.6535 ± 0.0215 a 0.7600 ± 0.0146 (+10,65 puntos
+    porcentuales, más de 7 veces la desviación estándar, y con baja varianza
+    entre particiones).
+  - Frente al mejor descriptor de color (Color Regiones 4x4, 0.6375), LBP 59
+    regiones 4x4 logra una mejora neta de +12,25 puntos porcentuales,
+    consolidándose como el mejor extractor individual hasta este punto.
+- Nota sobre HOG:
+  - El descriptor HOG (skimage.feature.hog) no se ha implementado.
+
+5. APARTADOS PENDIENTES PARA COMPLETAR EL TRABAJO
+--------------------------------------------------------------------------------
+- 5.1. [PENDIENTE] Refinamiento adicional de LBP (opcional):
+  - Explorar si cambios de escala (P, R), otras rejillas (2x2, 3x3) o un
+    preprocesado previo (suavizado o ecualización de luminancia) mejoran el
+    0.7600 ± 0.0146 obtenido.
+- 5.2. [PENDIENTE] Fusión de descriptores (Color + Textura):
+  - Concatenar (np.hstack / np.concatenate) el mejor descriptor de color
+    (Color Regiones 4x4, 384 dim) con el mejor de textura (LBP 59 regiones
+    4x4, 944 dim) generando un vector conjunto de 1.328 dimensiones.
+  - Hipótesis a comprobar: color y textura aportan información complementaria,
+    aunque existe el riesgo de que la mayor dimensionalidad de LBP (71 % del
+    vector) o el menor poder discriminativo del color limiten la ganancia.
+  - Resultado medido (5-fold CV en train): [PENDIENTE]
+- 5.3. [PENDIENTE] Análisis de errores comunes:
+  - Obtener predicciones out-of-fold sobre train usando exactamente el mismo
+    StratifiedKFold(n_splits=5, shuffle=True, random_state=0) para:
+    1) Mejor descriptor de color (Color Regiones 4x4).
+    2) Mejor descriptor de textura (LBP 59 regiones 4x4).
+    3) Descriptor combinado (Color + LBP).
+  - Identificar la intersección de imágenes falladas simultáneamente por los
+    tres modelos, visualizar una muestra con matplotlib y responder qué tienen
+    en común (posturas atípicas, oclusiones, baja iluminación, fondos muy
+    texturizados, cachorros, etc.).
+  - Resultado del análisis: [PENDIENTE]
+- 5.4. [PENDIENTE] Evaluación final única sobre el conjunto de test:
+  - Seleccionar la mejor configuración obtenida exclusivamente en CV sobre
+    train, ajustar StandardScaler y SVC(kernel="rbf", C=1, gamma="scale") con
+    las 2.000 imágenes de train y evaluar una única vez sobre rutas_test
+    (2.000 imágenes).
+  - Resultado final en test: [PENDIENTE]
+================================================================================
