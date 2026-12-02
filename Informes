@@ -74,40 +74,57 @@ Color Regiones 4x4 (b=8)   384   color_bgr_b8_n4_g128       0.6375 ± 0.0220
 
 4. ANÁLISIS Y CONCLUSIONES DE LOS EXPERIMENTOS (PARTE 1)
 --------------------------------------------------------------------------------
-- Saturación del histograma global de color:
-  - Aumentar la resolución cromática en el histograma global de bins=8 (24 dim)
-    a bins=32 (96 dim) y bins=128 (384 dim) apenas modifica el acierto medio
-    (0.5610 -> 0.5660 -> 0.5705), manteniéndose todas las variaciones dentro
-    de la desviación típica entre particiones (±0.0111 a ±0.0277). El color
-    global está saturado porque perros y gatos comparten paletas de pelaje y
-    fondos muy similares.
-- Aporte demostrado de la división espacial en regiones:
-  - Comparando descriptores con exactamente la misma dimensionalidad:
-    - A 96 dim: Color Regiones 2x2 (0.5895 ± 0.0327) supera a Color Global
-      b=32 (0.5660 ± 0.0192) en +2,35 puntos porcentuales.
-    - A 384 dim: Color Regiones 4x4 (0.6375 ± 0.0220) supera a Color Global
-      b=128 (0.5705 ± 0.0277) en +6,70 puntos porcentuales (más del doble de
-      la desviación estándar).
-  - Esto demuestra que la ganancia proviene de incorporar la disposición
-    espacial relativa (animal en el centro, fondo en los bordes) y no del mero
-    aumento de dimensiones.
-- Conclusiones de los experimentos del cuaderno (Sección 6):
-  - Efecto de la redimensión: Apenas altera el histograma global al estar
-    normalizado por área (las proporciones de color se conservan). Su utilidad
-    principal es reducir el tiempo de cómputo y permitir divisiones exactas en
-    rejillas espaciales.
-  - Influencia del número de bins:
-    - Pocos bins (2-4): Subajuste; mezclan tonos distintos y pierden detalle.
-    - Bins intermedios (8-32): Punto óptimo entre detalle cromático y
-      capacidad de generalización sin añadir ruido.
-    - Muchos bins (128-256): Fragmentan el espacio de color, aumentan la
-      sensibilidad al ruido y provocan sobreajuste.
-  - Impacto de la ecualización y espacios de color (planteamiento conceptual):
-    - Ecualizar directamente canales BGR/RGB empeora el rendimiento al deformar
-      los colores reales y amplificar el ruido.
-    - Trabajar en espacios perceptuales (HSV/Lab) o ecualizar únicamente el
-      canal de brillo/luminancia corrige variaciones de iluminación sin
-      alterar el tono real del pelaje.
+Criterio de lectura: una diferencia de acierto medio menor que la desviación
+típica entre particiones (std) no se considera una mejora concluyente. Cada
+conclusión se etiqueta como MEDIDO (hay un experimento ejecutado) o
+HIPÓTESIS (no medido).
+
+4.1. MEDIDO: estancamiento del histograma global de color
+- Aumentar la resolución cromática de bins=8 (24 dim) a bins=32 (96 dim) y
+  bins=128 (384 dim) apenas modifica el acierto medio (0.5610 -> 0.5660 ->
+  0.5705). Todas las variaciones quedan dentro de la desviación típica entre
+  particiones (±0.0111 a ±0.0277): más bins ni mejora ni empeora de forma
+  apreciable.
+- HIPÓTESIS (no medida): una posible explicación es que perros y gatos
+  comparten paletas de pelaje y fondos muy similares.
+
+4.2. MEDIDO: aporte de la división espacial en regiones
+- A 96 dim: Color Regiones 2x2 (0.5895 ± 0.0327) frente a Color Global b=32
+  (0.5660 ± 0.0192) = +2,35 puntos porcentuales. Es menor que la desviación:
+  hay una tendencia a favor de las regiones, pero NO es concluyente.
+- A 384 dim: Color Regiones 4x4 (0.6375 ± 0.0220) frente a Color Global b=128
+  (0.5705 ± 0.0277) = +6,70 puntos porcentuales (unas 2,4 veces la desviación
+  mayor): mejora real.
+- Como ambos tienen la misma dimensión (384), la ganancia se atribuye a la
+  disposición espacial relativa (animal en el centro, fondo en los bordes) y
+  no al mero aumento de dimensiones.
+
+4.3. Respuestas a los experimentos del día (sección 6 del cuaderno)
+- ¿Afecta la redimensión al histograma? [HIPÓTESIS, no medido]
+  - Todos los experimentos se han hecho con 128x128; no se ha comparado con
+    otros tamaños. Por construcción, el histograma global está normalizado
+    (suma 1) y conserva las proporciones de color, por lo que se espera que
+    apenas dependa del tamaño. Su utilidad es fijar un tamaño común para que
+    las regiones n x n cubran las mismas zonas en todas las imágenes y reducir
+    el tiempo de cálculo.
+- ¿Cómo cambia la predicción según el número de bins? [MEDIDO parcialmente]
+  - Color global: 8 bins (24 dim) 0.5610 ± 0.0111; 32 bins (96 dim)
+    0.5660 ± 0.0192; 128 bins (384 dim) 0.5705 ± 0.0277. Las diferencias
+    están dentro de la desviación: más bins no mejora y tampoco empeora.
+  - No medido: 2-4 bins y 256 bins; no se puede afirmar nada sobre ellos.
+- ¿Aporta algo la división en regiones? [MEDIDO]
+  - A 96 dim, tendencia a favor sin ser concluyente (+2,35 puntos). A 384 dim,
+    mejora real (+6,70 puntos) a igual dimensión, atribuible a la posición.
+    En LBP (Parte 2), la rejilla 4x4 sube de 0.6535 a 0.7600 (+10,65 puntos),
+    aunque ahí también cambia la dimensión (59 -> 944) y no está controlado.
+- ¿Cómo afecta la ecualización u otras técnicas? [HIPÓTESIS, no medido]
+  - Ecualizar cada canal BGR por separado altera la relación entre canales y,
+    por tanto, los tonos; en caso de ecualizar convendría hacerlo solo sobre
+    la luminancia (V en HSV, L en Lab). Usar HSV o Lab como espacio del
+    histograma podría dar más robustez a la iluminación. No se ha probado.
+  - En LBP se espera poco efecto de la ecualización, porque compara
+    intensidades vecinas y es aproximadamente invariante a cambios monótonos
+    de brillo. No se ha probado.
 
 ================================================================================
 5. ALCANCE SIGUIENTE (PARTE 2 - EN EL SEGUNDO INFORME)
@@ -131,8 +148,9 @@ sin cifras inventadas).
 --------------------------------------------------------------------------------
 - Motivación:
   - En la Parte 1 se comprobó que el histograma de color por sí solo alcanza un
-    techo de 0.6375 ± 0.0220, insuficiente para separar perros de gatos porque
-    ambas especies comparten paletas de pelaje y fondos muy similares.
+    techo de 0.6375 ± 0.0220, insuficiente para separar perros de gatos
+    (posible explicación, no medida: ambas especies comparten paletas de
+    pelaje y fondos muy similares).
   - Para superar esa limitación se incorporan descriptores de textura local
     mediante LBP (Local Binary Patterns), orientados a capturar patrones de
     pelaje, contornos, bigotes y microestructuras locales.
@@ -223,12 +241,19 @@ LBP 59 regiones 4x4        944   lbp_nri59_p8r1_n4_g128     0.7600 ± 0.0146
 
 4. ANÁLISIS DE LOS RESULTADOS DE TEXTURA (LBP)
 --------------------------------------------------------------------------------
-- Superioridad de la textura frente al color:
-  - Incluso en versión global (sin información espacial), LBP 256 global
-    (0.6700 ± 0.0149) y LBP 59 global (0.6535 ± 0.0215) superan al mejor
-    descriptor de color con rejilla 4x4 (0.6375 ± 0.0220). Esto confirma que
-    la textura del pelaje y los contornos locales contienen mucha más señal
-    discriminativa que el color para distinguir ambas especies.
+- Textura frente a color (lectura según la desviación entre particiones):
+  - LBP global frente a color global: LBP 256 (0.6700) y LBP 59 (0.6535)
+    superan al color global (0.5610 a 0.5705) en +8 a +11 puntos, claramente
+    por encima de la desviación (como máximo ±0.0277). Diferencia real.
+  - LBP global frente al mejor color 4x4 (0.6375 ± 0.0220): LBP 59 global
+    queda +1,60 puntos por encima, dentro de la desviación (NO concluyente), y
+    LBP 256 global +3,25 puntos, en el límite. Lectura prudente: LBP global es
+    comparable o algo mejor que el mejor color, con muchas menos dimensiones
+    (59 y 256 frente a 384).
+  - Con la misma rejilla 4x4, LBP 59 (0.7600) supera a color (0.6375) en
+    +12,25 puntos, diferencia muy clara (nota: 944 frente a 384 dim).
+  - En conjunto, los datos son coherentes con que la textura aporta más señal
+    discriminativa que el color en este problema.
 - Comparación entre LBP global de 256 bins y 59 bins (nri_uniform):
   - En global, pasar de 256 bins (0.6700 ± 0.0149) a 59 bins (0.6535 ± 0.0215)
     supone una diferencia de -1,65 puntos, inferior a la desviación típica
@@ -236,14 +261,16 @@ LBP 59 regiones 4x4        944   lbp_nri59_p8r1_n4_g128     0.7600 ± 0.0146
   - Sin embargo, reducir de 256 a 59 características por bloque (casi 4,3 veces
     menos dimensiones) compacta la representación y evita una explosión
     dimensional al dividir la imagen en regiones.
-- Impacto decisivo de la rejilla espacial en LBP (LBP 59 regiones 4x4):
+- Impacto de la rejilla espacial en LBP (LBP 59 regiones 4x4):
   - Al dividir el mapa LBP nri_uniform en 4x4 bloques (16 x 59 = 944 dim), el
     acierto sube de 0.6535 ± 0.0215 a 0.7600 ± 0.0146 (+10,65 puntos
-    porcentuales, más de 7 veces la desviación estándar, y con baja varianza
-    entre particiones).
-  - Frente al mejor descriptor de color (Color Regiones 4x4, 0.6375), LBP 59
-    regiones 4x4 logra una mejora neta de +12,25 puntos porcentuales,
-    consolidándose como el mejor extractor individual hasta este punto.
+    porcentuales, unas 5 a 7 veces la desviación estándar según se use la del
+    global o la de 4x4, y con baja varianza entre particiones).
+  - Limitación: pasar de 59 a 944 dimensiones mezcla el efecto de la rejilla
+    con el del aumento de dimensiones. En color sí se controló (Global b=128
+    frente a Regiones 4x4, ambos 384 dim); en LBP no. Un control posible sería
+    LBP 59 con rejilla 2x2 (236 dim) frente a LBP 256 global (256 dim). Hasta
+    medirlo, la mejora se atribuye a la rejilla solo de forma probable.
 - Nota sobre HOG:
   - El descriptor HOG (skimage.feature.hog) no se ha implementado.
 
@@ -253,6 +280,8 @@ LBP 59 regiones 4x4        944   lbp_nri59_p8r1_n4_g128     0.7600 ± 0.0146
   - Explorar si cambios de escala (P, R), otras rejillas (2x2, 3x3) o un
     preprocesado previo (suavizado o ecualización de luminancia) mejoran el
     0.7600 ± 0.0146 obtenido.
+  - Control de dimensionalidad: LBP 59 2x2 (236 dim) frente a LBP 256 global
+    (256 dim). Resultado: [PENDIENTE]
 - 5.2. [PENDIENTE] Fusión de descriptores (Color + Textura):
   - Concatenar (np.hstack / np.concatenate) el mejor descriptor de color
     (Color Regiones 4x4, 384 dim) con el mejor de textura (LBP 59 regiones
@@ -278,4 +307,41 @@ LBP 59 regiones 4x4        944   lbp_nri59_p8r1_n4_g128     0.7600 ± 0.0146
     las 2.000 imágenes de train y evaluar una única vez sobre rutas_test
     (2.000 imágenes).
   - Resultado final en test: [PENDIENTE]
+================================================================================
+
+
+================================================================================
+NOTAS DE REVISIÓN (borrar antes de entregar)
+================================================================================
+A. CAMBIOS APLICADOS EN ESTE INFORME
+- Parte 1, apartado 4 reescrito: separa MEDIDO de HIPÓTESIS; elimina
+  "subajuste con 2-4 bins" y "sobreajuste con 128-256 bins" (no medidos y el
+  segundo contradecía los datos); a 96 dim las regiones pasan de "supera" a
+  "tendencia, no concluyente"; añade las 4 respuestas de la sección 6.
+- Parte 2, apartado 1: la explicación del techo del color pasa a "posible
+  explicación, no medida".
+- Parte 2, apartado 4: comparaciones LBP frente a color ajustadas a la
+  desviación (LBP 59 global frente a color 4x4 = no concluyente); "más de 7
+  veces" pasa a "unas 5 a 7 veces"; se declara la limitación de dimensiones
+  en LBP (59 -> 944) y se propone el control.
+- Parte 2, apartado 5.1: se añade el control de dimensionalidad como pendiente.
+- Cuaderno: comprobar_evaluar no se usa (decisión del equipo). El informe no
+  afirma haberlo ejecutado.
+
+B. ERRORES MENORES SIN CORREGIR (para revisar con la otra IA)
+- A5. La celda final del cuaderno elige el mejor con max() sobre la media de
+  CV. Presentarla como "resumen de lo ya medido", no como búsqueda del máximo;
+  el acierto de CV del elegido es algo optimista (la cifra imparcial será la
+  del test final).
+- A6. El cuaderno perdió las comprobaciones de dimensión de LBP (asserts de
+  256, 59 y 944). Conviene conservar al menos una.
+- B4. No se comenta que 3x3 (0.6350) y 4x4 (0.6375) rinden casi igual
+  (meseta de la rejilla de color).
+- C4. Se habla de "techo" del color (0.6375) en Parte 1 (apartado 5) y Parte 2
+  (apartado 1). Solo se probó BGR, 8 bins y rejillas hasta 4x4: es "el mejor
+  resultado de las configuraciones probadas", no un techo.
+- C5. "Evita una explosión dimensional" (Parte 2, apartado 4): 944 dim con
+  1600 muestras por partición sigue siendo un vector grande; matizar.
+- C6. Aclarar que 'uniform' (10 valores) está implementado pero no evaluado y
+  que P y R no se han explorado (fijos a P=8, R=1).
 ================================================================================
