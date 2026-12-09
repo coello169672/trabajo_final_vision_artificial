@@ -345,3 +345,148 @@ B. ERRORES MENORES SIN CORREGIR (para revisar con la otra IA)
 - C6. Aclarar que 'uniform' (10 valores) está implementado pero no evaluado y
   que P y R no se han explorado (fijos a P=8, R=1).
 ================================================================================
+
+
+
+================================================================================
+INFORME: CLASIFICACIÓN DE PERROS Y GATOS (PARTE 3 - FORMA Y PROPUESTA PROPIA)
+================================================================================
+Estado: EN CURSO. Medido sobre train: HOG y diagnóstico de errores. Pendiente:
+propuesta propia, intersección de errores, fusión final y evaluación en test
+(sin cifras inventadas).
+Criterio de lectura: azar = 50 %. Una diferencia de acierto medio menor que la
+desviación entre particiones (std) no se considera mejora concluyente. Cada
+afirmación se etiqueta MEDIDO o HIPÓTESIS (no medido).
+
+1. OBJETIVO Y CONTINUIDAD
+--------------------------------------------------------------------------------
+- Hasta ahora: color (mejor: 0.6375 ± 0.0220, regiones 4x4) y microtextura LBP
+  (mejor: 0.7600 ± 0.0146, nri_uniform 4x4). Se añade HOG para medir forma
+  (orientación de contornos) y, con el diagnóstico de errores, se plantea el
+  descriptor propio del Día 3.
+- Protocolo invariable: preprocesado a 128x128 px, extracción con caché .npy,
+  StratifiedKFold(n_splits=5, shuffle=True, random_state=0), StandardScaler
+  ajustado solo con el entrenamiento de cada partición y
+  SVC(kernel="rbf", C=1, gamma="scale"). El test (rutas_test) no se ha usado.
+
+2. DESCRIPTOR DE FORMA: HOG (descriptor_hog)
+--------------------------------------------------------------------------------
+2.1. Fundamento
+- skimage.feature.hog sobre la imagen en gris (128x128): gradiente horizontal
+  y vertical por píxel, magnitud y orientación sin signo (0-180 grados).
+- Cada celda acumula un histograma de 9 orientaciones (intervalos de 20
+  grados), con voto ponderado por la magnitud: los bordes fuertes pesan más.
+- Bloques solapados de 2x2 celdas, normalizados con L2-Hys (36 valores por
+  bloque): reduce el efecto de cambios locales de iluminación.
+
+2.2. Dimensiones (9 orientaciones, bloques 2x2, imagen 128x128)
+- Celdas 8x8: 16x16 celdas -> 15x15 = 225 bloques -> 8.100 dim (unas 5 veces
+  las 1.600 muestras de entrenamiento por partición).
+- Celdas 16x16: 8x8 celdas -> 7x7 = 49 bloques -> 1.764 dim.
+
+2.3. Resultados medidos (5-fold CV sobre train)
+
+Extractor           Dim    Caché (.npy)          Acierto medio ± std   Fallos/2000
+-------------------------------------------------------------------------------
+HOG celdas 8x8      8100   hog_o9_c8_b2_g128    0.7085 ± 0.0278       583
+HOG celdas 16x16    1764   hog_o9_c16_b2_g128   0.7290 ± 0.0238       542
+
+2.4. Análisis
+- Celda 8x8 frente a 16x16 [MEDIDO]: +2,05 puntos a favor de 16x16, menor que
+  la desviación (0.0238-0.0278): diferencia NO concluyente. Además, cambiar la
+  celda modifica a la vez la escala de los gradientes y la dimensión (8.100 ->
+  1.764), por lo que no se puede atribuir el resultado a una de las dos.
+  - HIPÓTESIS: celdas mayores filtran el ruido fino del pelaje, y 8.100 dim
+    con 1.600 muestras favorecen el sobreajuste. No se ha medido.
+  - La extracción con 16x16 tarda la mitad (23,2 s frente a 11,7 s)
+    [VERIFICAR con la salida del cuaderno].
+- HOG 16x16 frente a color 4x4 [MEDIDO]: 0.7290 frente a 0.6375, +9,15 puntos
+  (unas 4 veces la desviación mayor): mejora real. Nota: 1.764 frente a 384 dim.
+- HOG 16x16 frente a LBP 4x4 [MEDIDO]: 0.7290 frente a 0.7600, -3,10 puntos,
+  unas 1,3 veces la desviación mayor. Lectura prudente: LBP 4x4 es
+  probablemente mejor, pero la diferencia no es contundente. Nota: 944 frente a
+  1.764 dim.
+  - HIPÓTESIS: HOG es más sensible a la postura del animal que la microtextura
+    del pelaje. No se ha medido.
+
+3. DIAGNÓSTICO DE ERRORES POR DESCRIPTOR
+--------------------------------------------------------------------------------
+3.1. Metodología (analizar_fallos)
+- Mismas 5 particiones y mismo pipeline, con SVC(..., probability=True) para
+  obtener P(real), la probabilidad asignada a la clase correcta. Los errores
+  se ordenan por P(real) ascendente y se muestran los 10 peores por descriptor.
+- El número de fallos coincide con 2000 x (1 - acierto medio) de evaluar.
+- Limitación: los 10 peores son los errores más "seguros" del modelo, una
+  muestra de 10 entre 480 y 859 errores. No representan al conjunto de los
+  errores, y lo que se describe de ellos son impresiones visuales, no medidas.
+
+3.2. Número de fallos [MEDIDO]
+Extractor                 Dim    Acierto    Fallos/2000
+------------------------------------------------------
+Color global (b=128)      384    0.5705     859
+Color regiones 4x4        384    0.6375     725
+HOG celdas 16x16         1764    0.7290     542
+LBP 59 regiones 4x4       944    0.7600     480
+
+- Reducción neta de fallos: 859 -> 725 (-134) con regiones de color; 725 -> 542
+  (-183) con HOG 16x16 frente a color 4x4; 725 -> 480 (-245) con LBP 4x4
+  frente a color 4x4. De color global a LBP 4x4 el error baja un 44 %.
+- Son diferencias NETAS de recuento. No implican que las imágenes que un
+  descriptor acierta sean exactamente las que otro falla; eso requiere la
+  intersección de errores (apartado 5.1).
+
+3.3. Patrones de fallo [HIPÓTESIS, a partir de las 10 peores imágenes de cada
+     descriptor]
+- Color: pelajes blancos, negros o grises que se solapan entre especies y
+  fondos llamativos que dominan los histogramas.
+- HOG: bordes fuertes del entorno (rejas, barrotes, estampados) que compiten
+  con la silueta; perros de orejas erguidas con gradientes parecidos a los de
+  un gato; gatos de pelo largo con contorno difuminado.
+- LBP: con R=1 solo mide microtextura local (3x3 px), sin silueta global.
+  Fallos con fondos texturizados (escaleras, alfombras, madera), pelo muy corto
+  o cachorros, posturas atípicas y escenas con varios animales.
+
+3.4. Coincidencia entre LBP y HOG [MEDIDO, muestra mínima]
+- Dos imágenes aparecen entre las 10 peores de ambos: un perro negro de orejas
+  erguidas y una escena con tres perros tumbados.
+- Son dos casos de naturaleza distinta (pelaje oscuro y orejas; varios
+  animales) y no bastan para afirmar una causa común. La idea de que el fondo
+  contamina el descriptor es plausible, pero no está comprobada: depende de
+  5.1.
+
+4. DESCRIPTOR PROPIO Y COMBINACIÓN [PENDIENTE]
+--------------------------------------------------------------------------------
+4.1. Hipótesis candidata
+- Reducir la influencia del fondo frente al sujeto (ponderación
+  centro-periferia, umbralización, clustering o bordes Canny/morfología).
+- Respaldo actual: aparece en las impresiones visuales de LBP y HOG (3.3). Aún
+  no se ha medido su frecuencia. Se aceptará solo si la mejora medida con el
+  protocolo supera la desviación entre particiones.
+- Cambio de espacio de color (Lab/HSV): el diagnóstico atribuye los fallos de
+  color a pelajes acromáticos, que un cambio de espacio no separa por sí solo
+  (razonamiento, no medido). Se considera, como mucho, una prueba secundaria.
+
+4.2. Combinación de bloques
+- Dimensiones disponibles: color 4x4 = 384, LBP 4x4 = 944, HOG 16x16 = 1.764
+  (proporción aproximada 1 : 2,5 : 4,6). El escalado del protocolo iguala las
+  escalas, así que lo que pesa es cuántas características aporta cada bloque.
+- Concatenar descriptores ya vistos no se considera novedad. Si se concatena,
+  hay que justificar el equilibrio de dimensiones y comprobar que cada bloque
+  añadido mejora más que la desviación entre particiones.
+
+4.3. Resultados en validación cruzada (5-fold CV sobre train)
+- [PENDIENTE DE EJECUTAR]
+
+5. PENDIENTES
+--------------------------------------------------------------------------------
+- 5.1. [PENDIENTE] Intersección de errores out-of-fold (color 4x4, LBP 4x4,
+  HOG 16x16), antes de fijar el descriptor propio. Sobre una muestra aleatoria
+  de la intersección (no solo las más extremas), contar cuántas imágenes
+  tienen fondo dominante, pelaje acromático, varios animales o postura atípica.
+  Ese recuento respalda o descarta la hipótesis de 4.1.
+- 5.2. [PENDIENTE] Evaluación final única en test: entrenar con las 2.000
+  imágenes de train la configuración ganadora elegida solo con CV y evaluar una
+  vez sobre rutas_test.
+- 5.3. [PENDIENTE] Uso de IA: indicar qué se pidió a la IA en cada fase y qué
+  decisiones, correcciones y comprobaciones hizo el equipo.
+================================================================================
