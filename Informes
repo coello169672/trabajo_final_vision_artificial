@@ -490,3 +490,212 @@ LBP 59 regiones 4x4       944    0.7600     480
 - 5.3. [PENDIENTE] Uso de IA: indicar qué se pidió a la IA en cada fase y qué
   decisiones, correcciones y comprobaciones hizo el equipo.
 ================================================================================
+
+
+
+================================================================================
+INFORME: CLASIFICACIÓN DE PERROS Y GATOS
+PARTE 4 - IDEA PROPIA, MODELO FINAL Y TEST
+================================================================================
+Fecha: 29/12/2026
+Documento base: cuaderno final (10 páginas, impreso el 29/12/26).
+Estado: cerrado. Modelo final fijado con validación cruzada sobre train y
+evaluado sobre test.
+
+Criterio de lectura: azar = 50 %. Una diferencia de acierto medio menor que la
+desviación entre particiones (std) no se considera mejora concluyente. Cada
+afirmación se etiqueta MEDIDO (hay salida en el cuaderno), HIPÓTESIS (no
+medido) o NO VERIFICABLE EN EL CUADERNO (se ejecutó aparte).
+
+1. OBJETIVO Y PUNTO DE PARTIDA
+--------------------------------------------------------------------------------
+- Objetivo: probar una idea propia basada en el diagnóstico de errores,
+  comparar el efecto del preprocesado y del radio de LBP, elegir la
+  configuración final solo con CV sobre train y evaluarla en test.
+- Idea de partida [HIPÓTESIS, surgida del análisis de errores]: en las peores
+  imágenes de LBP y HOG aparecen fondos estampados o llamativos y animales
+  oscuros. Se plantea que aislar al sujeto antes de describir podría ayudar.
+- Configuración común (sin cambios): train 2.000 imágenes (1.000 gatos,
+  1.000 perros), test 2.000 (1.000 / 1.000); redimensionado a 128x128
+  (INTER_AREA al reducir, INTER_LINEAR al ampliar); StratifiedKFold(n_splits=5,
+  shuffle=True, random_state=0); StandardScaler ajustado solo con X[idx_train];
+  SVC(kernel="rbf", C=1, gamma="scale").
+
+2. IDEA PROPIA Y PREPROCESADOS (en el cuaderno)
+--------------------------------------------------------------------------------
+- otsu(imagen): implementación propia. Para cada umbral q (0-254) separa
+  imagen <= q y imagen > q y elige el q que maximiza la varianza entre clases.
+  Devuelve la máscara (255 donde imagen <= q) y q óptimo.
+- aplicar_mascara_otsu: pasa a gris, calcula la máscara y la invierte si más
+  del 50 % de los píxeles del borde valen 255 (se asume que el fondo toca los
+  bordes). Aplica la máscara con cv2.bitwise_and: el fondo queda en negro.
+- Preprocesados comparados: base (128x128), suavizado Gaussiano 3x3 (G3),
+  Otsu y G3 + Otsu.
+- Radio de LBP: R=1 frente a R=2, con P=8, variante nri_uniform y rejilla 4x4
+  (944 dim en ambos casos).
+- Control de dimensiones: un bucle de asserts sobre 5 imágenes comprobó que los
+  4 descriptores con los 4 preprocesados dan vectores 1D de longitud fija y
+  esperada (salida "OK" en el cuaderno).
+- Las variantes descartadas se conservan comentadas en el cuaderno, con sus
+  .npy en cache/.
+
+3. RESULTADOS MEDIDOS (5-fold CV sobre train, acierto medio ± std)
+--------------------------------------------------------------------------------
+Descriptor (dim)          Base            G3              Otsu            G3+Otsu
+Color global b=128 (384)  0.5705±0.0277   0.5745±0.0125   0.5615±0.0133   0.5560±0.0179*
+Color 4x4 b=8 (384)       0.6375±0.0220   0.6345±0.0251   0.5775±0.0311   0.5820±0.0324
+HOG 16x16 (1764)          0.7290±0.0238   0.7230±0.0283   0.6730±0.0273   0.6705±0.0251
+LBP 4x4 R=1 (944)         0.7600±0.0146   0.7650±0.0168   0.6960±0.0124   0.6975±0.0177
+LBP 4x4 R=2 (944)         0.7675±0.0194   0.7710±0.0202   no evaluado     no evaluado
+
+* Con G3+Otsu, la std del color global aparece cortada en el PDF del cuaderno
+  ("0.5560 ± 0.0"); el 0.0179 procede del informe de sesión. [VERIFICAR]
+
+4. LECTURA DE LOS RESULTADOS
+--------------------------------------------------------------------------------
+4.1. Otsu global empeora los descriptores espaciales [MEDIDO]
+- Color 4x4: -6,00 (Otsu) y -5,55 (G3+Otsu). HOG: -5,60 y -5,85. LBP R=1:
+  -6,40 y -6,25. Las 6 comparaciones caen en el mismo sentido, con una magnitud
+  de unas 1,7 a 4,4 veces la desviación. Es una caída consistente.
+- En el color global la variación (-0,90 y -1,45) queda dentro de la
+  desviación: no concluyente.
+- HIPÓTESIS (no medida; no se visualizó ninguna máscara): un umbral global sobre
+  gris separa zonas oscuras de claras, no animal de fondo. Con animales oscuros
+  sobre fondos oscuros la máscara puede borrar parte del animal, y el fondo a
+  negro introduce bordes artificiales que afectan a HOG y a los patrones LBP.
+- Resultado de la idea propia: con esta implementación, aislar el sujeto con
+  Otsu no ayuda. Es un resultado negativo, comprobado con el protocolo.
+
+4.2. Suavizado Gaussiano 3x3 [MEDIDO]
+- Variaciones de -0,60 a +0,50 puntos, siempre menores que la desviación
+  (0.0125 a 0.0283), y con signo mixto: positivo en color global (+0,40) y en
+  LBP (+0,50 y +0,35), negativo en color 4x4 (-0,30) y HOG (-0,60). El efecto no
+  se distingue del ruido entre particiones.
+
+4.3. Radio de LBP, R=1 frente a R=2 [MEDIDO]
+- Con las mismas 944 dim: base 0.7600 -> 0.7675 (+0,75); con G3
+  0.7650 -> 0.7710 (+0,60). Acumulado de R=2 + G3 frente a R=1 base: +1,10
+  puntos, menos que la desviación (0.0146-0.0202). Tendencia favorable, no
+  concluyente.
+
+4.4. Elección final
+- Modelo elegido: LBP nri_uniform, P=8, R=2, rejilla 4x4, con G3
+  (lbp_nri59_p8r2_n4_gauss3_g128, 944 dim; 458 fallos de 2.000 en CV).
+- Las cuatro variantes de LBP 4x4 (R=1 y R=2, con y sin G3) quedan entre 0.7600
+  y 0.7710, dentro de la desviación. Se eligió la de mayor media, pero no es un
+  ganador estadísticamente concluyente. Se evaluaron unas 18 configuraciones
+  sobre las mismas particiones, así que la media del elegido puede ser algo
+  optimista.
+- Frente a HOG 16x16 (mejor media de la otra familia, 0.7290), LBP queda +4,2
+  puntos por encima con 944 frente a 1.764 dim (casi la mitad).
+- Nota: el modelo final es un refinamiento de un descriptor ya visto (LBP), no
+  una construcción nueva. La idea propia (máscara Otsu) no superó a la base.
+
+5. ANÁLISIS DE ERRORES DEL MODELO FINAL
+--------------------------------------------------------------------------------
+5.1. En el cuaderno [MEDIDO]
+- CV: 0.7710 ± 0.0202, 458 fallos de 2.000.
+- Las 10 peores predicciones tienen P(real) entre 3,2 % y 6,7 % (P(pred) entre
+  93,3 % y 96,8 %): el modelo se equivoca con mucha seguridad.
+- Lectura visual de esas 10 imágenes [HIPÓTESIS, muestra pequeña y extrema]:
+  aparecen telas estampadas tipo leopardo, una tela azul brillante, varios
+  animales de pelaje negro u oscuro y una escena con tres perros tumbados.
+
+5.2. Fallos comunes a color 4x4, HOG 16x16 y LBP R=2+G3
+[NO VERIFICABLE EN EL CUADERNO: se ejecutó aparte y no está en las celdas]
+- 142 de 2.000 imágenes (7,1 %) fallan en los tres descriptores a la vez.
+- Cálculo orientativo (no está en el cuaderno): con tasas de error de 36,25 %
+  (color), 27,1 % (HOG) y 22,9 % (LBP), si los errores fueran independientes
+  se esperarían unas 45 imágenes comunes. Las 142 observadas son unas 3 veces
+  más: los tres descriptores tienden a fallar en las mismas imágenes.
+- Patrones observados en el Top 10 común [HIPÓTESIS, 10 imágenes]: bajo
+  contraste o iluminación oscura (gatos negros sobre fondo oscuro); fondos
+  dominantes o distractores (tela azul, estampados leopardo, vegetación,
+  rejas); poses atípicas, primeros planos con elementos llamativos y varios
+  animales en la escena.
+
+6. EVALUACIÓN EN TEST
+--------------------------------------------------------------------------------
+- Pipeline StandardScaler + SVC(kernel="rbf", C=1, gamma="scale"), entrenado con
+  las 2.000 imágenes de train (944 dim) y evaluado sobre las 2.000 de test con
+  la configuración ya fijada por CV. No se cambió nada tras ver el resultado.
+- Resultado [MEDIDO]: acierto 0.7700 (1.540 / 2.000; 460 fallos).
+  - Gatos: 804 / 1.000 (80,4 %); 196 gatos clasificados como perro.
+  - Perros: 736 / 1.000 (73,6 %); 264 perros clasificados como gato.
+- Derivado de los conteos (coherente con las métricas calculadas en la
+  sesión): clase gato precisión 0.75, recall 0.80, F1 0.78; clase perro
+  precisión 0.79, recall 0.74, F1 0.76. El modelo predice "gato" más a menudo
+  (1.068 predicciones frente a 932).
+- Comparación con CV: 0.7710 (CV) frente a 0.7700 (test), diferencia de -0,10
+  puntos. Es coherente con la estimación de CV, sin deterioro apreciable.
+- Cautela: con 2.000 imágenes la incertidumbre del acierto en test es de unos
+  ±1,8 puntos (IC95 % binomial, cálculo orientativo). El test no permite
+  distinguir entre las variantes LBP ni descartar un pequeño sesgo de
+  selección.
+
+7. PRUEBAS COMPLEMENTARIAS (NO VERIFICABLES EN EL CUADERNO ENTREGADO)
+--------------------------------------------------------------------------------
+Se ejecutaron en sesión, con el mismo CV sobre train, y se retiraron del
+cuaderno para no sobrecargarlo. Conviene indicarlo así en la memoria.
+
+7.1. Fusión por concatenación (np.hstack)
+- Referencias: Color 4x4 0.6375, HOG 16x16 0.7290, LBP R=2+G3 0.7710.
+- Color + HOG (2.148 dim): 0.7270 ± 0.0203 (-0,20 frente a HOG solo).
+- Color + LBP (1.328 dim): 0.7630 ± 0.0246 (-0,80 frente a LBP solo).
+- HOG + LBP (2.708 dim): 0.7620 ± 0.0228 (-0,90).
+- Color + HOG + LBP (3.092 dim): 0.7595 ± 0.0216 (-1,15).
+- Lectura: ninguna combinación mejora a LBP solo, y las diferencias quedan
+  dentro de la desviación. No hay evidencia de que los descriptores se
+  complementen. HIPÓTESIS: el aumento de dimensión (hasta 3.092 con 1.600
+  muestras por partición) puede limitar la ganancia. [VERIFICAR qué
+  preprocesado usó cada bloque]
+
+7.2. Otras variantes
+- LBP uniform P=8, R=1, 4x4 (160 dim): 0.6965 ± 0.0360.
+- LBP uniform P=16, R=2, 4x4 (288 dim): 0.7145 ± 0.0283.
+  (Ambas quedan por debajo de nri_uniform 4x4, 0.7600.)
+- Color HSV 4x4 (384 dim): 0.6380 ± 0.0239, equivalente a BGR (0.6375).
+- Color Lab 4x4 (384 dim): 0.6155 ± 0.0303; -2,20 frente a BGR, dentro de la
+  desviación: sin mejora, no demostrado que empeore.
+- Color HSV 4x4 + máscara Otsu y morfología (384 dim): 0.6520 ± 0.0146; +1,45
+  frente a BGR, dentro de la desviación. [VERIFICAR la implementación: difiere
+  de la máscara del cuaderno, que empeoró el color 4x4 en BGR]
+- Canny, densidad de bordes por bloque 4x4 (16 dim): 0.6175 ± 0.0181.
+  Comparable al color 4x4 (-2,00 puntos, dentro de la desviación) con 24 veces
+  menos dimensiones.
+
+8. LIMITACIONES Y PUNTOS DE CONTROL
+--------------------------------------------------------------------------------
+1) Redimensión: no se probó variar el tamaño (todo a 128x128, necesario para
+   la rejilla y para HOG). No se puede afirmar nada sobre su efecto. La
+   respuesta del cuaderno ("No, ya que todos los experimentos usan 128x128")
+   no es una conclusión, sino la constatación de que no se midió.
+2) HSV/Lab y ecualización: no hay medida en el cuaderno. Las pruebas
+   complementarias no muestran mejora (Lab sin mejora, HSV equivalente a BGR).
+   La respuesta del cuaderno ("Mejora") no está respaldada y no debe repetirse.
+3) Selección sobre las mismas particiones: unas 18 configuraciones se
+   compararon con el mismo CV. Las diferencias finales entre variantes LBP son
+   menores que la desviación.
+4) Máscaras Otsu sin visualizar: la explicación del fallo de Otsu es una
+   hipótesis hasta ver las máscaras sobre imágenes concretas.
+5) comprobar_evaluar no se ha ejecutado. evaluar sigue el protocolo por
+   revisión del código (escalado ajustado solo con X[idx_train], modelo nuevo
+   en cada partición, mismas particiones).
+6) El análisis de fallos comunes (apartado 5.2) y las pruebas del apartado 7
+   no están en el cuaderno entregado, así que no se pueden reproducir desde él.
+
+9. REGISTRO DE USO DE LA IA
+--------------------------------------------------------------------------------
+- Qué se pidió: diseñar y comprobar la evaluación en test, simplificar la salida
+  del cuaderno (se quitaron classification_report y matriz de confusión a favor
+  de conteos directos por clase), analizar los fallos comunes y resumir la
+  sección de experimentos.
+- Qué se decidió o corrigió: se mantuvo en el cuaderno solo el código
+  necesario para defender el modelo final y se dejaron fuera las pruebas
+  complementarias de la sección 7.
+- Revisión cruzada con una segunda IA: se contrastaron las cifras del informe
+  con la salida del cuaderno y se señalaron comparaciones que caían dentro de la
+  desviación y afirmaciones no medidas; los cambios se aplicaron en el texto.
+- El detalle completo del uso de la IA en todo el trabajo se recoge en la
+  memoria final.
+================================================================================
