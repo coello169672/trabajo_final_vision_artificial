@@ -1,0 +1,165 @@
+Trabajo Final de Visión Artificial: clasificación de perros y gatos
+Edgar y Nasko - Grado en Ingeniería Informática (3.º), UPNA
+
+
+1. El problema y los datos
+
+El objetivo es distinguir fotos de perros y de gatos usando solo visión artificial clásica: nosotros decidimos qué características se sacan de cada imagen y un SVM (SVC) aprende a separarlas. No usamos deep learning ni modelos preentrenados. Trabajamos con numpy, cv2, matplotlib, PIL, skimage (para LBP y HOG) y scikit-learn.
+
+Tenemos 2.000 imágenes de entrenamiento (1.000 gatos y 1.000 perros) y 2.000 de test con el mismo reparto. Lo primero que vimos es que los tamaños son muy distintos, con anchos entre 42 y 1.050 píxeles y altos entre 39 y 768.
+
+[Figura 1: nube de puntos con los tamaños de las imágenes de entrenamiento]
+
+
+2. Cómo preparamos las imágenes y cómo evaluamos
+
+Redimensionamos todo a 128x128, usando cv2.INTER_AREA cuando la imagen se reduce y cv2.INTER_LINEAR cuando se amplía. Elegimos ese tamaño porque se divide exactamente en la rejilla 4x4 y en las celdas de HOG, y la extracción no se hace pesada. No probamos otros tamaños, así que no sabemos cuánto influye.
+
+Para comparar todo en las mismas condiciones usamos el protocolo común: validación cruzada estratificada de 5 particiones sobre train (shuffle=True, random_state=0), StandardScaler ajustado solo con la parte de entrenamiento de cada partición y un SVC con kernel RBF, C=1 y gamma="scale".
+
+De cada prueba damos el acierto medio y la desviación típica entre las 5 particiones. Si una diferencia es menor que esa desviación, la tratamos como un empate o una ligera tendencia, no como una mejora. El test no lo usamos para decidir nada.
+
+
+3. Color: histogramas y regiones
+
+Empezamos por lo más sencillo: un histograma de cada canal BGR, normalizado para que sume 1, y los tres seguidos en un vector. Probamos con 8, 32 y 128 intervalos (bins). Después dividimos la imagen en una rejilla de n x n bloques y calculamos el histograma de 8 bins en cada uno, para saber no solo qué colores hay sino dónde están.
+
+Tabla 1. Descriptores de color
+Configuración          Dimensiones    Acierto (media ± std)
+Global, 8 bins               24         0.5610 ± 0.0111
+Global, 32 bins              96         0.5660 ± 0.0192
+Global, 128 bins            384         0.5705 ± 0.0277
+Regiones 2x2, 8 bins         96         0.5895 ± 0.0327
+Regiones 3x3, 8 bins        216         0.6350 ± 0.0286
+Regiones 4x4, 8 bins        384         0.6375 ± 0.0220
+
+Meter más bins en el histograma global casi no cambia nada. Creemos que es porque perros y gatos comparten muchos colores de pelo y, además, el fondo se mezcla con el animal.
+
+Con las regiones hicimos la comparación con el mismo tamaño de vector. A 96 dimensiones, la rejilla 2x2 sube 2,35 puntos, menos que la desviación, así que es solo una tendencia. A 384 dimensiones sí hay una diferencia clara: la rejilla 4x4 saca 6,70 puntos más que el global. Como los dos vectores miden lo mismo, la mejora viene de conservar la posición. Pasar de 3x3 a 4x4 ya casi no aporta, y con color no pasamos del 64 % en las configuraciones que probamos.
+
+
+4. Textura (LBP) y forma (HOG)
+
+Como el color se quedaba corto, pasamos a mirar el pelo y los contornos.
+
+LBP compara cada píxel en gris con sus 8 vecinos, apunta cuáles son más claros o iguales y convierte ese patrón en un número. El descriptor es el histograma de esos números. Calculamos el mapa LBP sobre la imagen entera y después lo dividimos en bloques, para evitar artefactos en los bordes de cada trozo.
+
+Con los 256 patrones posibles, una rejilla 4x4 daba un vector de 4.096 valores para solo 1.600 imágenes de entrenamiento por partición. Por eso usamos la variante nri_uniform, que junta los patrones más ruidosos y deja 59. En global rinde prácticamente igual que la de 256 (la diferencia está dentro de la desviación) y permite usar la rejilla con 944 valores.
+
+HOG mira, en cada celda de la imagen, hacia dónde van los bordes y con qué fuerza. Usamos 9 orientaciones (de 0 a 180 grados) y bloques de 2x2 celdas normalizados con L2-Hys. Probamos celdas de 8x8 y de 16x16 píxeles.
+
+Tabla 2. Textura y forma
+Configuración              Dimensiones    Acierto (media ± std)    Fallos de 2000
+LBP 256, global                 256         0.6700 ± 0.0149              -
+LBP 59, global                   59         0.6535 ± 0.0215              -
+LBP 59, rejilla 4x4             944         0.7600 ± 0.0146             480
+HOG, celdas 8x8               8.100         0.7085 ± 0.0278             583
+HOG, celdas 16x16             1.764         0.7290 ± 0.0238             542
+
+La rejilla vuelve a ser lo que más ayuda: LBP sube 10,65 puntos al dividir la imagen. Aquí hay que decir que, a diferencia de lo que hicimos con color, cambian a la vez la rejilla y el tamaño del vector, así que no podemos separar cuánto aporta cada cosa.
+
+En HOG, las celdas de 16x16 quedan 2,05 puntos por encima de las de 8x8, pero la diferencia está dentro de la desviación. Nos quedamos con 16x16 porque rinde al menos igual con un vector mucho más pequeño.
+
+Con la misma información de posición, HOG (+9,15 puntos) y LBP (+12,25) superan claramente al color 4x4. Entre los dos, LBP queda 3,10 puntos por delante, algo más de una desviación.
+
+
+5. Qué fallaba antes de plantear nuestra idea
+
+Antes de probar nada más miramos las 10 peores predicciones de cada tipo de descriptor, es decir, las fotos en las que el SVM se equivocaba estando más seguro. En cuanto a número de errores, pasamos de 859 con color global y 725 con color 4x4 a los 542 de HOG y 480 de LBP.
+
+En color salían muchos animales blancos, negros o grises y fondos llamativos. En HOG molestaban los bordes fuertes del entorno (jaulas, barrotes, estampados), perros de orejas erguidas y gatos de pelo muy largo. En LBP aparecían fondos con mucha textura, cachorros o perros de pelo corto y escenas con varios animales. Son impresiones sobre muy pocas fotos, pero nos sirvieron para decidir el siguiente paso.
+
+
+6. Nuestra idea: quitar el fondo y limpiar el ruido
+
+Sospechábamos que el fondo y el grano de las fotos estaban ensuciando los descriptores, así que planteamos dos cosas con técnicas del temario:
+
+- Un suavizado Gaussiano 3x3 antes de describir, para quitar ruido fino.
+- Una máscara de Otsu para separar al animal del fondo. Implementamos Otsu nosotros (busca el umbral que maximiza la varianza entre las dos clases de grises). Como el animal puede ser más claro o más oscuro que el fondo, si más de la mitad de los píxeles del borde salen blancos en la máscara, la invertimos. Lo que queda fuera se pone en negro.
+
+Probamos las cuatro combinaciones sobre los descriptores principales. En LBP probamos además a ampliar el radio de 1 a 2 píxeles, que mira un vecindario algo más ancho sin cambiar el tamaño del vector.
+
+Tabla 3. Efecto del preprocesado (acierto medio ± std)
+Descriptor             Sin preprocesado   Gauss 3x3         Otsu              Gauss + Otsu
+Color global 128       0.5705 ± 0.0277    0.5745 ± 0.0125   0.5615 ± 0.0133   0.5560 ± 0.0179
+Color 4x4              0.6375 ± 0.0220    0.6345 ± 0.0251   0.5775 ± 0.0311   0.5820 ± 0.0324
+HOG 16x16              0.7290 ± 0.0238    0.7230 ± 0.0283   0.6730 ± 0.0273   0.6705 ± 0.0251
+LBP 4x4, radio 1       0.7600 ± 0.0146    0.7650 ± 0.0168   0.6960 ± 0.0124   0.6975 ± 0.0177
+LBP 4x4, radio 2       0.7675 ± 0.0194    0.7710 ± 0.0202         -                 -
+
+La máscara de Otsu no funcionó. En los tres descriptores que usan posición baja entre 5,55 y 6,40 puntos, más que la desviación en las seis pruebas. En color global la diferencia es pequeña y queda dentro de la desviación. Nuestra interpretación es que un único umbral de gris separa zonas claras de oscuras, no animal de fondo, y al poner a negro lo descartado aparecen bordes y texturas que no existían. No hemos revisado las máscaras imagen a imagen para confirmarlo.
+
+El suavizado y el radio 2 dan cambios pequeños, todos dentro de la desviación. Las cuatro variantes de LBP con rejilla quedan entre 0.7600 y 0.7710, así que no hay un ganador claro. Nos quedamos con la de media más alta: LBP nri_uniform, 8 vecinos, radio 2, rejilla 4x4 y suavizado Gaussiano 3x3 (944 valores).
+
+Nuestra idea propia, la máscara, dio un resultado negativo. El modelo final no es un descriptor nuevo, sino un LBP ajustado.
+
+
+7. Combinar descriptores y otras pruebas aparte
+
+Estas pruebas las recogemos en el cuaderno solo como resultados, sin las celdas de código. Juntamos los vectores de color 4x4, HOG 16x16 y el LBP final, con la misma validación cruzada.
+
+Tabla 4. Concatenación de descriptores
+Combinación              Dimensiones    Acierto (media ± std)
+Color + HOG                  2.148        0.7270 ± 0.0203
+Color + LBP                  1.328        0.7630 ± 0.0246
+HOG + LBP                    2.708        0.7620 ± 0.0228
+Color + HOG + LBP            3.092        0.7595 ± 0.0216
+
+Ninguna supera a LBP solo (0.7710). Las que incluyen LBP quedan muy cerca, dentro de la desviación, y Color + HOG no mejora a HOG solo. No vimos motivo para usar un vector más grande. Una posible explicación es que StandardScaler iguala la escala de las variables, pero el bloque con más valores sigue pesando más en las distancias del kernel RBF.
+
+También probamos el color 4x4 en otros espacios: HSV empató con BGR (0.6380 ± 0.0239) y Lab no mejoró (0.6155 ± 0.0303). La ecualización no llegamos a probarla. Hicimos alguna variante más que tampoco mejoraba y no está en el cuaderno.
+
+
+8. Qué imágenes siguen fallando
+
+El modelo final falla 458 de las 2.000 imágenes de train en validación cruzada. En las 10 peores (6 gatos y 4 perros), el SVM da a la respuesta correcta entre un 3,2 % y un 6,7 % de probabilidad. Vemos gatos negros o muy oscuros, una foto con tres perros tumbados junto a una barandilla, un perro de orejas puntiagudas, estampados de leopardo, rejas y alguna postura poco habitual.
+
+[Figura 2: cuadrícula con los 10 peores fallos del modelo final]
+
+Para ver qué fallos no dependen del descriptor, cruzamos las predicciones de color 4x4, HOG 16x16 y el LBP final. Hay 142 imágenes (7,1 %) en las que fallan los tres a la vez: 54 gatos y 88 perros. Para no mirar solo los casos extremos, sacamos 12 de ellas al azar.
+
+[Figura 3: muestra aleatoria de 12 de los 142 fallos comunes]
+
+En esta muestra hay menos animales negros que en los 10 peores y aparecen otras cosas:
+
+- En 4 fotos hay una persona, o sus manos, junto al animal.
+- En 3 hay más de un animal, y una de ellas parece además un dibujo.
+- En varias hay telas estampadas, rayas o rejas que llaman más la atención que el propio animal.
+- En otras el animal sale pequeño, enroscado o con poco contraste respecto al fondo.
+
+Con solo 12 fotos no podemos sacar porcentajes, pero apunta a algo común: nuestros descriptores miran la imagen entera y todo lo que no es el animal también cuenta.
+
+
+9. Resultado en test
+
+Con la configuración ya elegida, entrenamos StandardScaler y SVC con las 2.000 imágenes de train y evaluamos sobre las 2.000 de test.
+
+El acierto fue de 0.7700 (1.540 aciertos y 460 fallos), muy parecido al 0.7710 ± 0.0202 de la validación cruzada. No se ve sobreajuste aparente.
+
+Por clases, acierta 804 de 1.000 gatos (80,4 %) y 736 de 1.000 perros (73,6 %). Los perros le cuestan más, igual que pasaba en los fallos comunes.
+
+
+10. Conclusiones
+
+Lo mejor que hemos conseguido es describir la textura local conservando la posición, con LBP en una rejilla 4x4: 0.7710 en validación cruzada y 0.7700 en test.
+
+Nos quedamos con tres ideas:
+
+- Saber dónde está cada cosa ayuda mucho más que afinar el histograma.
+- La textura y la forma separan perros y gatos bastante mejor que el color.
+- Los resultados negativos también sirven. Descartar Otsu y ver que concatenar no mejoraba nos evitó complicar el modelo sin motivo.
+
+Si siguiéramos, buscaríamos una forma mejor de localizar al animal que un umbral global, por ejemplo recortando la zona donde está antes de describirla. También quedaría por probar otros tamaños de redimensión y la ecualización.
+
+
+11. Uso crítico de la IA
+
+Usamos dos asistentes de IA, Claude y Gemini. Les pedimos ayuda para ordenar los pasos, escribir y depurar parte del código (entre otras cosas, la función de LBP con regiones), preparar la evaluación en test y redactar y revisar borradores de este informe. El código lo ejecutamos nosotros y comparamos lo que nos decían con lo que imprimía Colab.
+
+Tuvimos que corregir varias cosas:
+
+- Un borrador traía un 0.8050 para el color 2x2 que no salía de ninguna ejecución. El valor real es 0.5895.
+- Se presentaban como mejoras, o como empeoramientos, diferencias más pequeñas que la desviación típica.
+- Se daba por hecho que HSV y Lab mejoraban a BGR, y al probarlo no fue así.
+- Se llamaba "techo del color" al mejor resultado de las pocas variantes que habíamos probado.
+- Varias explicaciones sin comprobar estaban escritas como hechos y las pasamos a hipótesis.
